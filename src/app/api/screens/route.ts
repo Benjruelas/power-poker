@@ -1,6 +1,10 @@
 import { requireFullRole } from "@/lib/auth/requestRole";
 import { enforceIpRateLimit } from "@/lib/landrecords/rateLimit";
-import { readScreenLists, writeScreenLists } from "@/lib/screens/blobStore";
+import {
+  mutateScreenListsWithRetry,
+  readScreenLists,
+  writeScreenLists,
+} from "@/lib/screens/blobStore";
 import { normalizeScreenLists } from "@/lib/screens/sharedScreens";
 
 export const runtime = "nodejs";
@@ -53,21 +57,18 @@ export async function PATCH(request: Request) {
   }
 
   try {
-    const doc = await readScreenLists();
     let found = false;
-    const lists = doc.lists.map((list) => {
-      if (list.id !== id) return list;
-      found = true;
-      return { ...list, visible: b.visible as boolean };
+    const saved = await mutateScreenListsWithRetry((doc) => {
+      const lists = doc.lists.map((list) => {
+        if (list.id !== id) return list;
+        found = true;
+        return { ...list, visible: b.visible as boolean };
+      });
+      return found ? { ...doc, lists } : doc;
     });
     if (!found) {
       return Response.json({ error: "list not found" }, { status: 404 });
     }
-    const saved = await writeScreenLists({
-      version: doc.version + 1,
-      updatedAt: new Date().toISOString(),
-      lists,
-    });
     return Response.json(saved, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     console.error("screens PATCH", e);

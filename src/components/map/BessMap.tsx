@@ -124,6 +124,12 @@ const FS_REVIEW_NO = [
   "no",
 ] as unknown as maplibregl.ExpressionSpecification;
 
+const FS_SCREEN = [
+  "boolean",
+  ["feature-state", "screen"],
+  false,
+] as unknown as maplibregl.ExpressionSpecification;
+
 /** Street vs satellite parcel paint — reviewed Yes/No stand out clearly. */
 function applyParcelBasemapPaint(map: maplibregl.Map, satellite: boolean) {
   const fillColor: maplibregl.ExpressionSpecification = [
@@ -132,6 +138,8 @@ function applyParcelBasemapPaint(map: maplibregl.Map, satellite: boolean) {
     "#16a34a",
     FS_REVIEW_NO,
     "#dc2626",
+    FS_SCREEN,
+    "#f59e0b",
     satellite ? "#38bdf8" : "#2563eb",
   ];
   const lineColor: maplibregl.ExpressionSpecification = [
@@ -140,6 +148,8 @@ function applyParcelBasemapPaint(map: maplibregl.Map, satellite: boolean) {
     "#15803d",
     FS_REVIEW_NO,
     "#b91c1c",
+    FS_SCREEN,
+    "#d97706",
     satellite ? "#f8fafc" : "#2563eb",
   ];
   const fillOpacity: maplibregl.ExpressionSpecification = [
@@ -148,6 +158,8 @@ function applyParcelBasemapPaint(map: maplibregl.Map, satellite: boolean) {
     0.5,
     FS_REVIEW_NO,
     0.45,
+    FS_SCREEN,
+    0.55,
     FS_CLICKED,
     satellite ? 0.4 : 0.45,
     // Street fill must stay readable — 0.04 was easy to mistake for "not loaded"
@@ -159,6 +171,8 @@ function applyParcelBasemapPaint(map: maplibregl.Map, satellite: boolean) {
     3.25,
     FS_REVIEW_NO,
     3.25,
+    FS_SCREEN,
+    3,
     FS_CLICKED,
     satellite ? 3.5 : 3,
     satellite ? 2.25 : 2,
@@ -168,6 +182,8 @@ function applyParcelBasemapPaint(map: maplibregl.Map, satellite: boolean) {
     FS_REVIEW_YES,
     1,
     FS_REVIEW_NO,
+    1,
+    FS_SCREEN,
     1,
     FS_CLICKED,
     1,
@@ -214,6 +230,16 @@ function setParcelReviewState(
 ) {
   setParcelFeatureStateOnLayers(map, featureId, { review });
 }
+
+function setParcelScreenState(
+  map: maplibregl.Map,
+  featureId: string,
+  screen: boolean
+) {
+  setParcelFeatureStateOnLayers(map, featureId, { screen });
+}
+
+type DrawnScreenPt = { lng: number; lat: number };
 
 function setParcelLayerVisibility(
   map: maplibregl.Map,
@@ -1053,6 +1079,7 @@ export function BessMap({
   const popupRef = useRef<maplibregl.Popup | null>(null);
   const drawnSubsRef = useRef<DrawnSub[]>([]);
   const drawnProjsRef = useRef<DrawnProj[]>([]);
+  const drawnScreenPtsRef = useRef<DrawnScreenPt[]>([]);
   const substationsRef = useRef(substations);
   const countiesRef = useRef(counties);
   const statesRef = useRef(states);
@@ -1090,11 +1117,13 @@ export function BessMap({
   const openParcelDetails = useAppStore((s) => s.openParcelDetails);
   const parcelLists = useAppStore((s) => s.parcelLists);
   const shortlists = useAppStore((s) => s.shortlists);
+  const screenLists = useAppStore((s) => s.screenLists);
   const reviewIdsRef = useRef<{
     yes: Set<string>;
     no: Set<string>;
     all: Set<string>;
   }>({ yes: new Set(), no: new Set(), all: new Set() });
+  const screenIdsRef = useRef<Set<string>>(new Set());
 
   const [mapReady, setMapReady] = useState(false);
   const [status, setStatus] = useState("Initializing map…");
@@ -1181,6 +1210,25 @@ export function BessMap({
   drawnSubsRef.current = filters.showSubstations ? visibleSubs : [];
   drawnProjsRef.current = visibleProjs;
 
+  const visibleScreenPts = useMemo(() => {
+    const out: DrawnScreenPt[] = [];
+    for (const list of screenLists) {
+      if (!list.visible) continue;
+      for (const item of list.items) {
+        if (
+          !Number.isFinite(item.longitude) ||
+          !Number.isFinite(item.latitude)
+        ) {
+          continue;
+        }
+        out.push({ lng: item.longitude, lat: item.latitude });
+      }
+    }
+    return out;
+  }, [screenLists]);
+
+  drawnScreenPtsRef.current = visibleScreenPts;
+
   // Single primitive key so this effect's dep array never changes size (HMR-safe)
   // and never includes FeatureCollections / Drawn* arrays (React joins deps for errors).
   const paintEpoch = useMemo(
@@ -1202,6 +1250,7 @@ export function BessMap({
         visibleSubs.length,
         visibleProjs.length,
         hiddenSubIds.size,
+        visibleScreenPts.length,
       ].join("\0"),
     [
       filters.showSubstations,
@@ -1220,6 +1269,7 @@ export function BessMap({
       visibleSubs.length,
       visibleProjs.length,
       hiddenSubIds.size,
+      visibleScreenPts.length,
     ]
   );
 
@@ -1303,6 +1353,24 @@ export function BessMap({
           ctx.strokeStyle = rgba("#111827", subStyle.strokeAlpha);
           ctx.stroke();
         }
+      }
+    }
+
+    // Agent screen parcels (centroid dots — cheap for 2k+ points)
+    const screenPts = drawnScreenPtsRef.current;
+    if (screenPts.length > 0) {
+      const radius = z < 10 ? 3 : z < 14 ? 4 : 5;
+      for (let i = 0; i < screenPts.length; i++) {
+        const p = screenPts[i];
+        if (!inBounds(p.lng, p.lat)) continue;
+        const pt = map.project([p.lng, p.lat]);
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = rgba("#f59e0b", z < 12 ? 0.75 : 0.9);
+        ctx.fill();
+        ctx.lineWidth = 1.25;
+        ctx.strokeStyle = rgba("#92400e", 0.85);
+        ctx.stroke();
       }
     }
   };
@@ -1917,6 +1985,27 @@ export function BessMap({
     reviewIdsRef.current = { yes, no, all: new Set([...yes, ...no]) };
   }, [parcelLists, mapReady]);
 
+  // Amber highlight for visible agent screen lists (parcel polygons when tiled)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    const next = new Set<string>();
+    for (const list of screenLists) {
+      if (!list.visible) continue;
+      for (const item of list.items) {
+        if (item.lrid) next.add(item.lrid);
+        if (item.parcelId) next.add(item.parcelId);
+      }
+    }
+
+    for (const id of screenIdsRef.current) {
+      if (!next.has(id)) setParcelScreenState(map, id, false);
+    }
+    for (const id of next) setParcelScreenState(map, id, true);
+    screenIdsRef.current = next;
+  }, [screenLists, mapReady]);
+
   // Re-apply review colors as tiles stream in
   useEffect(() => {
     const map = mapRef.current;
@@ -1927,6 +2016,9 @@ export function BessMap({
       }
       for (const id of reviewIdsRef.current.no) {
         setParcelReviewState(map, id, "no");
+      }
+      for (const id of screenIdsRef.current) {
+        setParcelScreenState(map, id, true);
       }
     };
     map.on("idle", reapply);
