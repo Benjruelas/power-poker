@@ -76,3 +76,51 @@ export async function writeScreenLists(
   });
   return next;
 }
+
+export class ScreenListsVersionConflict extends Error {
+  constructor() {
+    super("version_conflict");
+    this.name = "ScreenListsVersionConflict";
+  }
+}
+
+/**
+ * Read-modify-write with version check so sequential page appends do not drop items.
+ */
+export async function mutateScreenLists(
+  mutate: (doc: ScreenListsDocument) => ScreenListsDocument,
+  opts?: { expectedVersion?: number }
+): Promise<ScreenListsDocument> {
+  const current = await readScreenLists();
+  if (
+    opts?.expectedVersion != null &&
+    opts.expectedVersion !== current.version
+  ) {
+    throw new ScreenListsVersionConflict();
+  }
+  const next = mutate(current);
+  return writeScreenLists({
+    ...next,
+    version: current.version + 1,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+export async function mutateScreenListsWithRetry(
+  mutate: (doc: ScreenListsDocument) => ScreenListsDocument,
+  maxAttempts = 5
+): Promise<ScreenListsDocument> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const current = await readScreenLists();
+      return mutateScreenLists(mutate, { expectedVersion: current.version });
+    } catch (e) {
+      lastErr = e;
+      if (!(e instanceof ScreenListsVersionConflict)) throw e;
+    }
+  }
+  throw lastErr instanceof Error
+    ? lastErr
+    : new Error("screen lists write conflict after retries");
+}
