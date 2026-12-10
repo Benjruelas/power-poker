@@ -31,6 +31,7 @@ import {
   YES_SUBSTATION_LIST_ID,
   type SubstationReview,
 } from "./lists/substationReview";
+import type { ScreenList } from "./screens/types";
 
 export type PanelTab = "details" | "parcel" | "lists" | "about";
 /** Mobile full-screen panels opened from the bottom action bar. */
@@ -116,6 +117,14 @@ interface AppState {
   listsUpdatedAt: string | null;
   listsStatus: "loading" | "live" | "error";
   listsError: string;
+  /** Agent screen lists (shared blob; same data as /api/agent/screens). */
+  screenLists: ScreenList[];
+  screensHydrated: boolean;
+  screensSyncing: boolean;
+  screensVersion: number;
+  screensUpdatedAt: string | null;
+  screensStatus: "loading" | "live" | "error";
+  screensError: string;
 }
 
 function coerceSubstationListId(id: string | null | undefined): string {
@@ -441,6 +450,13 @@ export const useAppStore = create<AppState>()(
       listsUpdatedAt: null,
       listsStatus: "loading",
       listsError: "",
+      screenLists: [],
+      screensHydrated: false,
+      screensSyncing: false,
+      screensVersion: 0,
+      screensUpdatedAt: null,
+      screensStatus: "loading",
+      screensError: "",
     }),
     {
       name: "power-poker-v1",

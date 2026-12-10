@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
 
 import { FUEL_COLORS } from "@/lib/types";
+import { useAppStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 export function MapLegend({
@@ -14,6 +15,12 @@ export function MapLegend({
   projectCount?: number;
 }) {
   const [open, setOpen] = useState(false);
+  const screenHighlightCount = useAppStore((s) =>
+    s.screenLists.reduce(
+      (n, l) => (l.visible ? n + l.items.length : n),
+      0
+    )
+  );
 
   // Desktop: start expanded; mobile: start collapsed
   useEffect(() => {
@@ -122,9 +129,21 @@ export function MapLegend({
               />
               No
             </span>
+            {screenHighlightCount > 0 && (
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="inline-block size-2.5 shrink-0 rounded-full border border-[#d97706] bg-[#f59e0b]"
+                  aria-hidden
+                />
+                Screen ({screenHighlightCount.toLocaleString()})
+              </span>
+            )}
           </div>
           <p className="text-[10px] leading-snug text-slate-500">
             Outlines at zoom 15+. Reviewed parcels stay green (Yes) or red (No).
+            {screenHighlightCount > 0
+              ? " Agent screens show amber dots and parcel fill when zoomed in."
+              : null}
           </p>
           <div className="mt-3 mb-1 flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-slate-500">
             <span

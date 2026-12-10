@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { BriefcaseBusiness, Download, Trash2 } from "lucide-react";
+import { BriefcaseBusiness, Download, Loader2, Trash2 } from "lucide-react";
+import { patchScreenListVisible } from "@/components/lists/ScreenListsSync";
 import {
   NO_PARCEL_LIST_ID,
   YES_PARCEL_LIST_ID,
@@ -31,7 +32,7 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 
-type ListKind = "sites" | "parcels";
+type ListKind = "sites" | "parcels" | "screens";
 type SiteSortKey = "score" | "name" | "county" | "queued";
 type ParcelSortKey = "address" | "owner" | "county" | "acres";
 
@@ -40,15 +41,26 @@ export function ShortlistPanel() {
   const listsStatus = useAppStore((s) => s.listsStatus);
   const listsSyncing = useAppStore((s) => s.listsSyncing);
   const listsError = useAppStore((s) => s.listsError);
+  const screensStatus = useAppStore((s) => s.screensStatus);
+  const screensSyncing = useAppStore((s) => s.screensSyncing);
+  const screensError = useAppStore((s) => s.screensError);
 
   const syncLabel =
-    listsStatus === "loading"
-      ? "Loading shared lists…"
-      : listsSyncing
-        ? "Saving to team…"
-        : listsStatus === "error"
-          ? listsError || "Sync error"
-          : "Shared with team";
+    kind === "screens"
+      ? screensStatus === "loading"
+        ? "Loading agent screens…"
+        : screensSyncing
+          ? "Updating map…"
+          : screensStatus === "error"
+            ? screensError || "Sync error"
+            : "Team-wide agent screens"
+      : listsStatus === "loading"
+        ? "Loading shared lists…"
+        : listsSyncing
+          ? "Saving to team…"
+          : listsStatus === "error"
+            ? listsError || "Sync error"
+            : "Shared with team";
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -57,6 +69,7 @@ export function ShortlistPanel() {
           [
             ["sites", "Sites"],
             ["parcels", "Parcels"],
+            ["screens", "Screens"],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -77,14 +90,20 @@ export function ShortlistPanel() {
       <p
         className={cn(
           "shrink-0 border-b px-4 py-1.5 text-[11px]",
-          listsStatus === "error"
+          (kind === "screens" ? screensStatus : listsStatus) === "error"
             ? "bg-amber-50 text-amber-800"
             : "text-muted-foreground"
         )}
       >
         {syncLabel}
       </p>
-      {kind === "sites" ? <SiteListsSection /> : <ParcelListsSection />}
+      {kind === "sites" ? (
+        <SiteListsSection />
+      ) : kind === "parcels" ? (
+        <ParcelListsSection />
+      ) : (
+        <ScreenListsSection />
+      )}
     </div>
   );
 }
@@ -469,6 +488,180 @@ function ParcelListsSection() {
             </ul>
           </ScrollArea>
         </div>
+      )}
+    </div>
+  );
+}
+
+function ScreenListsSection() {
+  const screenLists = useAppStore((s) => s.screenLists);
+  const screensHydrated = useAppStore((s) => s.screensHydrated);
+  const setParcelPopup = useAppStore((s) => s.setParcelPopup);
+  const setPanelTab = useAppStore((s) => s.setPanelTab);
+  const [pendingId, setPendingId] = useState<string | null>(null);
+
+  const sorted = useMemo(() => {
+    const lists = [...screenLists];
+    lists.sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    return lists;
+  }, [screenLists]);
+
+  const onToggleVisible = async (id: string, visible: boolean) => {
+    const prev = useAppStore.getState().screenLists;
+    useAppStore.setState({
+      screensSyncing: true,
+      screenLists: prev.map((l) => (l.id === id ? { ...l, visible } : l)),
+    });
+    setPendingId(id);
+    try {
+      const doc = await patchScreenListVisible(id, visible);
+      useAppStore.setState({
+        screenLists: doc.lists,
+        screensVersion: doc.version,
+        screensUpdatedAt: doc.updatedAt,
+        screensSyncing: false,
+        screensStatus: "live",
+        screensError: "",
+      });
+    } catch (e) {
+      useAppStore.setState({
+        screenLists: prev,
+        screensSyncing: false,
+        screensStatus: "error",
+        screensError:
+          e instanceof Error ? e.message : "Failed to update screen list",
+      });
+    } finally {
+      setPendingId(null);
+    }
+  };
+
+  const openOnMap = (item: (typeof screenLists)[0]["items"][0]) => {
+    const focus = {
+      id: item.parcelId,
+      lrid: item.lrid,
+      lat: item.latitude,
+      lng: item.longitude,
+      address: item.address,
+      properties: {
+        PROP_ID: item.parcelId,
+        OWNER_NAME: "",
+        COUNTY: "",
+        SITUS_ADDR: item.address,
+        LL_GIS_ACRES: item.acres ?? "",
+        MKT_VAL: "",
+        LATITUDE: item.latitude,
+        LONGITUDE: item.longitude,
+      },
+    };
+    setParcelPopup(null, focus);
+    setPanelTab("lists");
+    window.dispatchEvent(
+      new CustomEvent("bess:fly-to", {
+        detail: {
+          lng: item.longitude,
+          lat: item.latitude,
+          zoom: 16,
+          ...(item.lrid ? { lrid: item.lrid } : {}),
+        },
+      })
+    );
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <p className="shrink-0 border-b px-4 py-2 text-xs leading-snug text-muted-foreground">
+        Turn a screen on to highlight its parcels in{" "}
+        <span className="font-medium text-amber-800">amber</span> on the map.
+        Large lists use parcel centroids until you zoom in.
+      </p>
+      {!screensHydrated ? (
+        <div className="flex flex-1 items-center justify-center gap-2 p-6 text-sm text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" aria-hidden />
+          Loading screens…
+        </div>
+      ) : sorted.length === 0 ? (
+        <p className="p-6 text-center text-sm text-muted-foreground">
+          No agent screens yet. Grey Spear can create them via{" "}
+          <code className="text-xs">POST /api/agent/screens</code>.
+        </p>
+      ) : (
+        <ScrollArea className="min-h-0 flex-1">
+          <ul className="space-y-2 p-3">
+            {sorted.map((list) => {
+              const busy = pendingId === list.id;
+              return (
+                <li
+                  key={list.id}
+                  className="rounded-lg border border-amber-200/80 bg-amber-50/40 p-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-semibold leading-snug">
+                        {list.name}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-muted-foreground">
+                        {list.items.length.toLocaleString()} parcels
+                        {list.truncated ? " · more available via agent" : ""}
+                        {list.sitesChecked > 0
+                          ? ` · ${list.sitesChecked.toLocaleString()} subs checked`
+                          : ""}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[10px] text-muted-foreground/80">
+                        {list.id}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={list.visible}
+                      disabled={busy}
+                      title={list.visible ? "Hide on map" : "Show on map"}
+                      onClick={() => onToggleVisible(list.id, !list.visible)}
+                      className={cn(
+                        "relative mt-0.5 inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600 disabled:opacity-60",
+                        list.visible
+                          ? "border-amber-600 bg-amber-500"
+                          : "border-slate-300 bg-slate-200"
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "pointer-events-none absolute top-0.5 size-6 rounded-full bg-white shadow transition-transform",
+                          list.visible ? "translate-x-[22px]" : "translate-x-0.5"
+                        )}
+                      />
+                    </button>
+                  </div>
+                  {list.visible && list.items.length > 0 && (
+                    <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto border-t border-amber-200/60 pt-2">
+                      {list.items.slice(0, 40).map((item) => (
+                        <li key={`${list.id}-${item.parcelId}`}>
+                          <button
+                            type="button"
+                            className="w-full truncate text-left text-[11px] text-amber-950 hover:underline"
+                            onClick={() => openOnMap(item)}
+                          >
+                            {item.address || item.parcelId}
+                          </button>
+                        </li>
+                      ))}
+                      {list.items.length > 40 && (
+                        <li className="text-[10px] text-muted-foreground">
+                          +{(list.items.length - 40).toLocaleString()} more on
+                          map
+                        </li>
+                      )}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </ScrollArea>
       )}
     </div>
   );

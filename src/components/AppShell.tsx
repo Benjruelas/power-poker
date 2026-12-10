@@ -24,6 +24,7 @@ import {
 
 import { FilterSidebar } from "@/components/filters/FilterSidebar";
 import { MapLegend } from "@/components/map/MapLegend";
+import { ScreenListsSync } from "@/components/lists/ScreenListsSync";
 import { SharedListsSync } from "@/components/lists/SharedListsSync";
 import { MobileActionBar } from "@/components/mobile/MobileActionBar";
 import { MobilePanelSheet } from "@/components/mobile/MobilePanelSheet";
@@ -187,6 +188,7 @@ export function AppShell() {
   return (
     <div className="flex h-dvh max-h-[100dvh] flex-col overflow-hidden bg-background text-foreground supports-[height:100dvh]:h-dvh">
       <SharedListsSync />
+      <ScreenListsSync />
       <header className={headerBarClass}>
         <HeaderBrand href="/" />
         <div className="flex min-w-0 shrink-0 items-center gap-2 sm:gap-3">
