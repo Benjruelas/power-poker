@@ -42,6 +42,24 @@ function clampMaxSites(n: unknown): number {
   return Math.min(MAX_SCREEN_SITES, Math.max(1, v));
 }
 
+function clampOffset(n: unknown): number {
+  if (typeof n !== "number" || !Number.isFinite(n)) return 0;
+  return Math.max(0, Math.floor(n));
+}
+
+export function rankSubstationsForScreen(
+  features: Feature<Point, SubstationProperties>[]
+): Feature<Point, SubstationProperties>[] {
+  return [...features].sort((a, b) => {
+    const scoreA = a.properties.opportunityScore ?? 0;
+    const scoreB = b.properties.opportunityScore ?? 0;
+    if (scoreB !== scoreA) return scoreB - scoreA;
+    const idA = String(a.properties.id ?? "");
+    const idB = String(b.properties.id ?? "");
+    return idA.localeCompare(idB);
+  });
+}
+
 function normKey(s: string): string {
   return s.trim().toLowerCase();
 }
@@ -197,21 +215,29 @@ async function loadSubstations(): Promise<SubFC> {
 }
 
 export function parseScreenRequestBody(body: unknown): {
-  name: string;
+  name?: string;
+  listId?: string;
   criteria: ScreenCriteria;
 } | null {
   if (!body || typeof body !== "object") return null;
   const b = body as Record<string, unknown>;
+  const listId = b.listId != null ? String(b.listId).trim() : "";
   const name = b.name != null ? String(b.name).trim() : "";
   const criteria = b.criteria;
-  if (!name || !criteria || typeof criteria !== "object") return null;
+  if (!criteria || typeof criteria !== "object") return null;
+  if (!listId && !name) return null;
   const c = criteria as Record<string, unknown>;
   if (!c.substations || typeof c.substations !== "object") return null;
   if (!c.parcels || typeof c.parcels !== "object") return null;
+  const substations = c.substations as ScreenSubstationCriteria;
   return {
-    name,
+    name: name || undefined,
+    listId: listId || undefined,
     criteria: {
-      substations: c.substations as ScreenSubstationCriteria,
+      substations: {
+        ...substations,
+        offset: clampOffset(substations.offset),
+      },
       parcels: c.parcels as ScreenParcelCriteria,
     },
   };
@@ -219,6 +245,8 @@ export function parseScreenRequestBody(body: unknown): {
 
 export type RunScreenResult = {
   matchCount: number;
+  offset: number;
+  nextOffset: number | null;
   sitesChecked: number;
   truncated: boolean;
   items: ScreenListItem[];
@@ -232,8 +260,12 @@ export async function runScreen(
 ): Promise<RunScreenResult> {
   const subs = await loadSubstations();
   const matched = filterSubstationsForScreen(subs.features, criteria.substations);
+  const ranked = rankSubstationsForScreen(matched);
   const maxSites = clampMaxSites(criteria.substations.maxSites);
-  const toCheck = matched.slice(0, maxSites);
+  const offset = clampOffset(criteria.substations.offset);
+  const toCheck = ranked.slice(offset, offset + maxSites);
+  const nextOffset =
+    offset + toCheck.length < ranked.length ? offset + toCheck.length : null;
 
   const items: ScreenListItem[] = [];
   const siteDiagnostics: ScreenSiteDiagnostics[] = [];
@@ -337,11 +369,30 @@ export async function runScreen(
   }
 
   return {
-    matchCount: matched.length,
+    matchCount: ranked.length,
+    offset,
+    nextOffset,
     sitesChecked: toCheck.length,
-    truncated: matched.length > maxSites,
+    truncated: nextOffset != null,
     items,
     diagnostics,
     siteDiagnostics,
   };
+}
+
+export function dedupeScreenItems(
+  existing: ScreenListItem[],
+  added: ScreenListItem[]
+): ScreenListItem[] {
+  const keys = new Set(
+    existing.map((i) => normKey(i.lrid || i.parcelId))
+  );
+  const out = [...existing];
+  for (const item of added) {
+    const key = normKey(item.lrid || item.parcelId);
+    if (keys.has(key)) continue;
+    keys.add(key);
+    out.push(item);
+  }
+  return out;
 }

@@ -8,6 +8,11 @@ export type ScreenSubstationCriteria = {
   states?: string[];
   /** Hard capped at {@link MAX_SCREEN_SITES}. */
   maxSites?: number;
+  /**
+   * Skip this many score-ranked substations before taking `maxSites`.
+   * Sort: `opportunityScore` desc, then `substationId` asc (stable pages).
+   */
+  offset?: number;
 };
 
 export type ScreenParcelCriteria = {
@@ -76,6 +81,9 @@ export type ScreenSiteDiagnostics = {
 };
 
 export const MAX_SCREEN_SITES = 20;
+
+/** `POST /api/agent/screens` — per client IP, fixed 60s window. */
+export const AGENT_SCREENS_RATE_LIMIT_PER_MINUTE = 20;
 export const SCREEN_TOUCH_BUFFER_METERS = 3;
 /** When the sub point misses polygon bounds (sparse geometry), pick nearest parcel within this. */
 export const HOST_NEAREST_FALLBACK_METERS = 40;
