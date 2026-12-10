@@ -84,7 +84,7 @@ function mergeLayers(into: LayeredFeatures, from: LayeredFeatures) {
 }
 
 /** Decode MVT → GeoJSON features per LandRecords source-layer. */
-function mvtToLayeredFeatures(
+export function mvtToLayeredFeatures(
   buf: Buffer,
   z: number,
   x: number,
